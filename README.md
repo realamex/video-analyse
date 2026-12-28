@@ -2,8 +2,6 @@
 
 [简体中文](README.zh-CN.md)
 
-> **Language Notice:** This English README is the primary maintained documentation. Translated versions (such as [README.zh-CN.md](README.zh-CN.md)) are provided for reference only and are not guaranteed to stay in sync.
-
 A zero-MCP **Agent Skill + local Python CLI** (`vtool`) built for frame-accurate fighting/action game debugging, reference animation & UI motion breakdown, and general screen-recording inspection.
 
 > **Core idea:** Preserve native video FPS and exact PTS timestamps. Use `digest` to extract deterministic audio/visual event indices, and `inspect` to render paginated contact sheets or 1:1 native-resolution crops with per-frame metrics for your coding agent to inspect alongside source code.
@@ -161,5 +159,5 @@ vtool digest ref.mp4 --ask "List all combo startups, hitstop windows, and UI ani
 ```
 
 ## Documentation
-- Architecture & CLI contract: [docs/DESIGN.md](./docs/DESIGN.md)
-- Implementation details & acceptance criteria: [docs/IMPLEMENTATION.md](./docs/IMPLEMENTATION.md)
+
+Sorry—due to limited time and energy, I do not maintain multi-language translations for the other docs. All detailed documentation in [`docs/`](docs/) (such as [DESIGN.md](docs/DESIGN.md) and [IMPLEMENTATION.md](docs/IMPLEMENTATION.md)) and `SKILL.md` is written in Chinese; please use an AI tool to translate it as needed.
