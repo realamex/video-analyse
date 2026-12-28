@@ -29,8 +29,12 @@ video-analyse/
 
 ## Installation & Global Skill Setup
 
-### 1. Install local environment (macOS / Linux / Windows)
-Managed via `uv` with an isolated `.venv` pinned to **Python 3.12** (avoids the Python 3.13 + `librosa 1.1.0` `SIGSEGV`; contact-sheet rendering uses pure `Pillow` with no dependency on Homebrew `ffmpeg drawtext`):
+> **Support Status:** Currently only adapted and verified on **macOS + Antigravity CLI (`agy`) + OpenCode**. Other platforms (Linux / Windows) and harnesses (Claude Code, Grok Build, Codex, etc.) have not been thoroughly tested and may require manual tweaks to get working.
+
+### 1. Prerequisites & local environment
+- Install [`uv`](https://docs.astral.sh/uv/) first (`brew install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`); `uv sync` automatically downloads **Python 3.12** (pinned to avoid the Python 3.13 + `librosa 1.1.0` `SIGSEGV`).
+- No system `ffmpeg` is required (`av` bundles FFmpeg wheels, and contact-sheet rendering uses pure `Pillow` instead of `ffmpeg drawtext`). On minimal Linux images, `--ref-sfx` may require `libsndfile1`.
+- `skills/video-analyse/scripts/vtool` is a POSIX `/bin/sh` wrapper (tested on macOS; on Windows use WSL or invoke `.venv\Scripts\vtool.exe` directly).
 
 ```bash
 cd ~/video-analyse
@@ -43,14 +47,36 @@ uv sync                      # Core deps (PyAV / Pillow / librosa / dual-protoco
 
 ### 2. Mount the global Skill (symlink as single source of truth)
 ```bash
-# Universal agent skill directory (Antigravity / OpenCode / Grok Build / Codex)
+# Universal agent skill directory (verified with Antigravity CLI & OpenCode)
 ln -s <repo>/skills/video-analyse ~/.agents/skills/video-analyse
 
 # Optional: for Claude Code if it does not auto-scan ~/.agents/skills
 # ln -s <repo>/skills/video-analyse ~/.claude/skills/video-analyse
 
 # Optional: expose vtool directly on PATH
+# Note on macOS: ensure ~/.local/bin precedes /usr/bin in PATH so it shadows macOS's built-in /usr/bin/vtool Mach-O utility
+# (the Skill wrapper skills/video-analyse/scripts/vtool skips /usr/bin/vtool automatically).
 # ln -s <repo>/.venv/bin/vtool ~/.local/bin/vtool
+```
+
+### 3. Optional: dedicated OpenCode subagent (`video-analyst`)
+`SKILL.md` routes OpenCode to `agent: "video-analyst"` by default (and falls back to inheriting the parent session model if not configured). To pin a dedicated vision model (e.g. `litellm/gpt-6.2-sol#medium`), create `~/.config/opencode/agents/video-analyst.md`:
+
+```markdown
+---
+description: Read-only frame-accurate video analysis subagent for video-analyse.
+mode: subagent
+hidden: true
+model: <provider>/<your-vision-model>
+permissions:
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: ".cache/video-analyse/*", effect: allow }
+  - { action: write, resource: "*", effect: deny }
+  - { action: write, resource: ".cache/video-analyse/*", effect: allow }
+---
+
+Follow the `video-analyse` Skill using `vtool` to inspect frames and write reports only under `~/.cache/video-analyse/`.
 ```
 
 ## Configuration (Per-Model Vision Profiles)

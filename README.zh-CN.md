@@ -29,8 +29,12 @@ video-analyse/
 
 ## 安装与全局 Skill 挂载
 
-### 1. 安装本地环境（支持 macOS / Linux / Windows）
-使用 `uv` 在仓库内维护独立虚拟环境（锁定 **Python 3.12** 以规避 Python 3.13 + `librosa 1.1.0` 的已知 `SIGSEGV`；渲染纯走 `Pillow`，不依赖 Homebrew `ffmpeg drawtext`）：
+> **适配范围说明**：目前仅适配并验证了 **macOS + Antigravity CLI (`agy`) + OpenCode**；其余系统（Linux / Windows）与其他 Harness（Claude Code、Grok Build、Codex 等）未做充分测试，可能需要自行排查跑通。
+
+### 1. 前置依赖与本地环境
+- 先安装 [`uv`](https://docs.astral.sh/uv/)（`brew install uv` 或 `curl -LsSf https://astral.sh/uv/install.sh | sh`）；执行 `uv sync` 会自动拉取 **Python 3.12**（锁定版本以规避 Python 3.13 + `librosa 1.1.0` 的已知 `SIGSEGV`，无需手动安装 Python）。
+- 无需额外安装系统 `ffmpeg`（`av` 自带 FFmpeg wheel；拼图渲染纯走 `Pillow`，不依赖 Homebrew `ffmpeg drawtext`）。Linux 极简环境使用 `--ref-sfx` 时可能需要系统库 `libsndfile1`。
+- `skills/video-analyse/scripts/vtool` 为 POSIX `/bin/sh` 包装脚本（原生 Windows 建议走 WSL，或直接调用 `.venv\Scripts\vtool.exe`）。
 
 ```bash
 cd ~/video-analyse
@@ -43,14 +47,36 @@ uv sync                      # 安装核心依赖（PyAV / Pillow / librosa / �
 
 ### 2. 挂载全局 Skill（软链保持单一真源，零硬编码路径）
 ```bash
-# Antigravity / Grok Build / Codex 等通用全局目录（将 <repo> 替换为你的克隆路径）
+# 通用全局目录（已在 Antigravity CLI 与 OpenCode 下验证）
 ln -s <repo>/skills/video-analyse ~/.agents/skills/video-analyse
 
 # 若使用 Claude Code 且未自动扫描 ~/.agents/skills，可额外补软链：
 # ln -s <repo>/skills/video-analyse ~/.claude/skills/video-analyse
 
 # 可选：若希望在终端直接输入 vtool，可将仓库内可执行入口软链至 ~/.local/bin
+# 注意（macOS）：请确保 ~/.local/bin 在 PATH 中排在 /usr/bin 之前，以免命中系统自带的 /usr/bin/vtool Mach-O 工具
+# （Agent 通过 skills/video-analyse/scripts/vtool 调用时会自动跳过 /usr/bin/vtool）。
 # ln -s <repo>/.venv/bin/vtool ~/.local/bin/vtool
+```
+
+### 3. 可选：为 OpenCode 配置独立视频分析子代理（`video-analyst`）
+`SKILL.md` 默认让 OpenCode 调 `agent: "video-analyst"`（未配置时自动回退继承主会话模型）。如需指定独立视觉模型，可创建 `~/.config/opencode/agents/video-analyst.md`：
+
+```markdown
+---
+description: 专用于 video-analyse 的默认只读视频逐帧分析子代理。
+mode: subagent
+hidden: true
+model: <provider>/<your-vision-model>
+permissions:
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: ".cache/video-analyse/*", effect: allow }
+  - { action: write, resource: "*", effect: deny }
+  - { action: write, resource: ".cache/video-analyse/*", effect: allow }
+---
+
+按 `video-analyse` Skill 使用 `vtool` 完成视频抽帧、看图与逐帧分析，仅将报告写入 `~/.cache/video-analyse/` 目录。
 ```
 
 ## 部署配置（按主力模型逐模型对齐）
