@@ -1,6 +1,6 @@
 ---
 name: video-analyse
-description: 逐帧分析视频、排查格斗/游戏录像 Bug、拆解动作与 UI 动效、定位音画/音效/顿帧/HUD 文字事件，或使用本地 vtool CLI 精确抽帧看图时使用。Analyse video frame by frame, debug combat or UI timing, locate motion/audio/HUD events using vtool.
+description: 逐帧分析视频、排查格斗/游戏录像 Bug、拆解动作与 UI 动效、定位音画/音效/顿帧/HUD 文字事件，或使用本地 vtool CLI 精确抽帧看图时使用。主会话派发子代理前须先读 SKILL.md（含分片与子代理模型路由，勿跳过由子代理代读）。Analyse video frame by frame, debug combat or UI timing, locate motion/audio/HUD events using vtool; coordinator must read SKILL.md before dispatching subagents.
 ---
 
 # video-analyse (`vtool`)
@@ -28,7 +28,7 @@ description: 逐帧分析视频、排查格斗/游戏录像 Bug、拆解动作�
 
 1. **路由**：`≤5s` 短片或已知位置直接 `inspect`（`>5s` 省略 `--at` 会报错）；长片或未知位置先 `digest` 取候选区间再 `inspect --at`。
 2. **两级网格（防出图爆炸与细节压糊）**：
-   - 批量同构短片先抽 1 帧（`--at 0f --raw`）确认布局与 ROI，再用单次批处理 `inspect <v1> <v2> ...` 按高密预设（如 `gemini` `4x4`、`medium` 分辨率）粗扫全片；单轮 `read_file` 控制在 **4–8 张图**，避免单轮塞入 12+ 张高密拼图触发注意力稀释。
+   - 批量同构短片先抽 1 帧（`--at 0f --raw`）确认布局与 ROI，再用单次批处理 `inspect <v1> <v2> ...` 按高密预设（如 `gemini` `4x4`）粗扫全片；**粗扫拼图必须用 `MediaResolution="medium"` 读取**（禁止默认 `high` 撑爆上下文），单轮 `read_file` 控制在 **4–8 张图**，避免单轮塞入 12+ 张高密拼图触发注意力稀释。
    - 精查选窗不能只看 `top_deltas`（全画幅最大变化段），须同时参考 `local_peaks`（低全画幅帧差的局部微动线索）与用户问题明确指向的阶段/局部区域；锁定可疑 10–18 帧局部窗口（如 `--at 0f:18f`）后，切 `--grid 3x2` 或 `--raw` 导出 2–4 张 1:1 原图按 `high` 复核（左右分屏对比裁 ROI 时保留双侧对照）。1–3 条视频默认对「问题指向/局部微动窗 + 峰值窗」都做局部 `--roi` 复核；≥4 条批量巡检仍守单子代理 ≤20 图红线，优先对用户点名重点关注或有 `local_peaks` 命中的视频补局部 `--roi` 复核窗。
 3. **防盲试脚本**：默认凭 `--baseline` 虚线与 1:1 `--raw` 原图目视定案，禁止无故试错系统 `cv2`/`ffmpeg` 像素追踪脚本；仅当用户明确要求精确像素坐标曲线时，才用仓库内 Python 环境做轻量测量。
 4. **按需 `--ask`**：主会话/子代理具备原生视频能力时无需 `--ask`；仅需外部视频模型做长片宏观定位且允许上传素材时使用。
