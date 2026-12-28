@@ -1,0 +1,25 @@
+[project]
+name = "video-analyse"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "av", "pillow>=10.1", "numpy", "scipy", "librosa!=1.1.0", "soundfile",
+    "google-genai", "openai",
+    "pyobjc-framework-Vision; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+vtool = "video_analyse.cli:main"
+
+[project.optional-dependencies]
+ocr-rapid = ["rapidocr-onnxruntime"]
+asr = ["mlx-whisper; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+sep = ["audio-separator", "samplerate>=0.2.4"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

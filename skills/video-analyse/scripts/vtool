@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+PATH="${PATH:+$PATH:}${HOME:+$HOME/.local/bin:}/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
+resolve_path() {
+    if command -v realpath >/dev/null 2>&1 && realpath "$1" 2>/dev/null; then
+        return
+    fi
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+case "$0" in
+    /*) entry=$0 ;;
+    *) entry=$PWD/$0 ;;
+esac
+if ! script=$(resolve_path "$entry"); then
+    printf 'vtool: could not resolve the wrapper path; install realpath or python3.\n' >&2
+    exit 1
+fi
+repo=$(cd -P "${script%/*}/../../.." && pwd -P)
+if [ -x "$repo/.venv/bin/vtool" ] && [ -f "$repo/.venv/bin/vtool" ]; then
+    if local_cli=$(resolve_path "$repo/.venv/bin/vtool") && [ "$local_cli" != "$script" ]; then
+        exec "$repo/.venv/bin/vtool" "$@"
+    fi
+fi
+
+# Search past aliases of this wrapper instead of accepting only the first PATH hit.
+remaining=$PATH:
+system=$(uname -s)
+while [ -n "$remaining" ]; do
+    directory=${remaining%%:*}
+    remaining=${remaining#*:}
+    candidate=${directory:-.}/vtool
+    case "$candidate" in
+        /*) ;;
+        *) candidate=$PWD/$candidate ;;
+    esac
+    if [ -x "$candidate" ] && [ -f "$candidate" ] && resolved=$(resolve_path "$candidate"); then
+        [ "$resolved" != "$script" ] || continue
+        # macOS ships an unrelated Mach-O utility with the same name.
+        if [ "$system" = Darwin ] && [ "$resolved" = /usr/bin/vtool ]; then
+            continue
+        fi
+        exec "$candidate" "$@"
+    fi
+done
+
+if [ "${VTOOL_WRAPPER_UV_REPO:-}" != "$repo" ] && command -v uv >/dev/null 2>&1; then
+    # If uv finds this wrapper again instead of an installed CLI, stop the loop.
+    export VTOOL_WRAPPER_UV_REPO="$repo"
+    exec uv run --directory "$repo" vtool "$@"
+fi
+printf 'vtool: install uv, then initialize the environment: cd "%s" && uv sync\n' "$repo" >&2
+exit 127

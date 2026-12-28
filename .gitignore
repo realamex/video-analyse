@@ -1,0 +1,15 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Local caches & OS junk
+.cache/
+.DS_Store
+
+# Local private benchmark prompts
+scripts/bench/prompts/boxing-*
