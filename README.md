@@ -1,161 +1,165 @@
 # video-analyse (`vtool`)
 
-面向格斗游戏逐帧 Debug、参考视频动作/UI 动效拆解与通用录屏排查的 **Agent Skill + 本地 Python CLI** 工具（零 MCP 依赖）。
+[简体中文](README.zh-CN.md)
 
-> 核心思路：严格遵循源视频原始帧率与原生 PTS——用 `digest` 提取音画重点与索引，用 `inspect` 按需（或对短片直接）原生逐帧输出胶片条 / 1:1 原图与数值表，交由主会话模型结合代码定案。
+> **Language Notice:** This English README is the primary maintained documentation. Translated versions (such as [README.zh-CN.md](README.zh-CN.md)) are provided for reference only and are not guaranteed to stay in sync.
 
-## 目录结构
+A zero-MCP **Agent Skill + local Python CLI** (`vtool`) built for frame-accurate fighting/action game debugging, reference animation & UI motion breakdown, and general screen-recording inspection.
+
+> **Core idea:** Preserve native video FPS and exact PTS timestamps. Use `digest` to extract deterministic audio/visual event indices, and `inspect` to render paginated contact sheets or 1:1 native-resolution crops with per-frame metrics for your coding agent to inspect alongside source code.
+
+## Repository Layout
 
 ```text
 video-analyse/
-├── README.md                 # 使用与按模型分类的环境变量配置说明（本文件）
-├── pyproject.toml            # uv 依赖（锁定 Python 3.12）与 vtool 命令入口
+├── README.md                 # Primary English documentation (this file)
+├── README.zh-CN.md           # Chinese reference README (not actively synced)
+├── pyproject.toml            # uv-managed dependencies (Python 3.12) & vtool entry point
 ├── docs/
-│   ├── DESIGN.md             # 架构与双命令接口契约
-│   └── IMPLEMENTATION.md     # 施工细节、排雷兜底与验收清单
+│   ├── DESIGN.md             # Architecture & dual-command CLI contract
+│   └── IMPLEMENTATION.md     # Implementation details, pitfalls & acceptance criteria
 ├── skills/
 │   └── video-analyse/
-│       ├── SKILL.md          # Agent Skill 定义（软链至 ~/.agents/skills/video-analyse，零绝对路径）
+│       ├── SKILL.md          # Self-contained Agent Skill (symlink to ~/.agents/skills/video-analyse)
 │       └── scripts/
-│           └── vtool         # 薄 POSIX wrapper：解析软链与 PATH，直调 .venv/bin/vtool
+│           └── vtool         # Thin POSIX wrapper resolving symlinks, PATH & .venv/bin/vtool
 ├── scripts/
-│   └── bench/                # 多客户端（agy/opencode/grok）无头并发矩阵评测与指标提取
+│   └── bench/                # Multi-harness headless matrix benchmark & metric extractor
 └── src/
-    └── video_analyse/        # Python 实现
+    └── video_analyse/        # Python implementation
 ```
 
-## 安装与全局 Skill 挂载
+## Installation & Global Skill Setup
 
-### 1. 安装本地环境（支持 macOS / Linux / Windows）
-使用 `uv` 在仓库内维护独立虚拟环境（锁定 **Python 3.12** 以规避 Python 3.13 + `librosa 1.1.0` 的已知 `SIGSEGV`；渲染纯走 `Pillow`，不依赖 Homebrew `ffmpeg drawtext`）：
+### 1. Install local environment (macOS / Linux / Windows)
+Managed via `uv` with an isolated `.venv` pinned to **Python 3.12** (avoids the Python 3.13 + `librosa 1.1.0` `SIGSEGV`; contact-sheet rendering uses pure `Pillow` with no dependency on Homebrew `ffmpeg drawtext`):
 
 ```bash
 cd ~/video-analyse
-uv sync                      # 安装核心依赖（PyAV / Pillow / librosa / 双协议 SDK；macOS 自动装 Apple Vision OCR）
-# 按需安装可选扩展：
-# uv sync --extra ocr-rapid  # Linux/Windows 必装，或 macOS 遇到艺术字体时的 RapidOCR 兜底
-# uv sync --extra asr        # mlx-whisper 语音词级时间戳（Apple Silicon）
-# uv sync --extra sep        # audio-separator 强 BGM 音轨分离（锁定 samplerate>=0.2.4）
+uv sync                      # Core deps (PyAV / Pillow / librosa / dual-protocol SDKs; Apple Vision OCR on macOS)
+# Optional extras:
+# uv sync --extra ocr-rapid  # Required for OCR on Linux/Windows, or RapidOCR fallback on macOS
+# uv sync --extra asr        # mlx-whisper word-level ASR timestamps (Apple Silicon)
+# uv sync --extra sep        # audio-separator vocal/BGM separation (pins samplerate>=0.2.4)
 ```
 
-### 2. 挂载全局 Skill（软链保持单一真源，零硬编码路径）
+### 2. Mount the global Skill (symlink as single source of truth)
 ```bash
-# Antigravity / Grok Build / Codex 等通用全局目录（将 <repo> 替换为你的克隆路径）
+# Universal agent skill directory (Antigravity / OpenCode / Grok Build / Codex)
 ln -s <repo>/skills/video-analyse ~/.agents/skills/video-analyse
 
-# 若使用 Claude Code 且未自动扫描 ~/.agents/skills，可额外补软链：
+# Optional: for Claude Code if it does not auto-scan ~/.agents/skills
 # ln -s <repo>/skills/video-analyse ~/.claude/skills/video-analyse
 
-# 可选：若希望在终端直接输入 vtool，可将仓库内可执行入口软链至 ~/.local/bin
+# Optional: expose vtool directly on PATH
 # ln -s <repo>/.venv/bin/vtool ~/.local/bin/vtool
 ```
 
-## 部署配置（按主力模型逐模型对齐）
+## Configuration (Per-Model Vision Profiles)
 
-工具**默认零配置即可纯本地运行**（回退至 `safe` 预设：≤1280px、`3×2`）。为了在不触发各家模型视觉压缩红线的前提下最大化单页信息密度，建议部署时通过 `VTOOL_PROFILE` 逐模型对齐，将对应配置写入 `~/.zshrc`：
+`vtool` runs **100% locally with zero configuration** (defaults to `safe`: ≤1280px, `3×2`). To maximize information density per sheet without triggering model-specific image downscaling, align `VTOOL_PROFILE` to your primary model in `~/.zshrc`:
 
-### 预设档位一览（`VTOOL_PROFILE`）
+### `VTOOL_PROFILE` Presets
 
-| `VTOOL_PROFILE` | 最大长边 | 默认分页 | 原生视频能力 | 适用主力模型与说明 |
+| `VTOOL_PROFILE` | Max Edge | Default Grid | Native Video | Recommended Models & Notes |
 | --- | --- | --- | --- | --- |
-| `gemini` | `2048px` | `4×4` (16格) | 有（音画） | Gemini 4（Antigravity / Gemini API），日常可不走 `--ask` |
-| `claude` | `1568px` | `3×3` (9格) | 无 | Claude 系列，精准卡在 1568px 缩放红线内；长片推荐配 `--ask` |
-| `gpt` | `2048px` | `4×3` (12格) | 无 | GPT / Astra，长片推荐配 `--ask` |
-| `grok` | `2048px` | `4×3` (12格) | 无（仅读图） | Grok 4.7（单图 `high` ≤25MiB），长片推荐配 `--ask` |
-| `deepseek` | `2048px` | `4×4` (16格) | 无（仅读图） | DeepSeek V4.1 Flash 1214（支持 `original`/`high` 读图），长片推荐配 `--ask` |
-| `qwen` | `2048px` | `4×4` (16格) | 有（无独立音频） | Qwen 4（`qwen4-max/plus/flash`），日常可不走 `--ask` |
-| `kimi` | `1568px` | `3×3` (9格) | 有（1M 上下文） | Kimi K3.2 Flash（注：API 拒收公网 URL，需 base64 或 `ms://`） |
-| `minimax` | `1288px` | `3×2` (6格) | 有（无声画面） | MiniMax M4 / M3.1-Flash，精准卡在 `high` 档 1288px 红线内 |
-| `safe`（默认） | `1280px` | `3×2` (6格) | — | 未配置或混合多模型切换时的安全最大公约数 |
+| `gemini` | `2048px` | `4×4` (16 cells) | Yes (A/V) | Gemini 4 (Antigravity / Gemini API); `--ask` usually unnecessary |
+| `claude` | `1568px` | `3×3` (9 cells) | No | Claude series (fits within 1568px scaling threshold); pair with `--ask` for long clips |
+| `gpt` | `2048px` | `4×3` (12 cells) | No | GPT / Astra series; pair with `--ask` for long clips |
+| `grok` | `2048px` | `4×3` (12 cells) | No (images) | Grok 4.7 (`high` ≤25 MiB/image); pair with `--ask` for long clips |
+| `deepseek` | `2048px` | `4×4` (16 cells) | No (images) | DeepSeek V4.1 Flash 1214; pair with `--ask` for long clips |
+| `qwen` | `2048px` | `4×4` (16 cells) | Yes (video) | Qwen 4 (`qwen4-max/plus/flash`); `--ask` usually unnecessary |
+| `kimi` | `1568px` | `3×3` (9 cells) | Yes (1M ctx) | Kimi K3.2 Flash (use base64 or `ms://`, not public URLs) |
+| `minimax` | `1288px` | `3×2` (6 cells) | Yes (silent) | MiniMax M4 / M3.1-Flash (fits within 1288px `high` limit) |
+| `safe` (default) | `1280px` | `3×2` (6 cells) | — | Safe lowest common denominator for unconfigured or mixed setups |
 
-> 如需微调，可用 `VTOOL_MAX_EDGE` 与 `VTOOL_GRID`（如 `3x2`、`4x3`）单独覆盖预设中的某一项。
+> Override individual dimensions anytime with `VTOOL_MAX_EDGE` and `VTOOL_GRID` (e.g. `3x2`, `4x3`).
 
-### 模板 A：主力具备原生视频能力（Gemini 4 / Qwen 4 / Kimi 3.2）
-日常可直接使用主会话自身能力看片，仅在需要无头批量探路时走 `--ask`：
+### Template A: Primary model with native video (Gemini 4 / Qwen 4 / Kimi 3.2)
 ```bash
-export VTOOL_PROFILE="gemini"                 # 或 qwen / kimi
-export VTOOL_ASK_MODEL="gemini:gemini-helium" # 可选：无头探路默认走 Helium medium
-# 需已配置 GEMINI_API_KEY
+export VTOOL_PROFILE="gemini"                 # or qwen / kimi
+export VTOOL_ASK_MODEL="gemini:gemini-helium" # Optional headless coarse triage
+# Requires GEMINI_API_KEY
 ```
 
-### 模板 B：主力仅具备读图能力（Claude / GPT / Grok 4.7 / DeepSeek 1214）
-长片宏观音画探路通过 `--ask` 委托给外部视频模型，主会话拿到时间戳后直接 `inspect` 逐帧看图：
+### Template B: Image-only primary model (Claude / GPT / Grok 4.7 / DeepSeek)
+Delegate long-video coarse triage via `--ask`, then inspect exact frames locally with `inspect`:
 ```bash
-export VTOOL_PROFILE="claude"                 # 或 gpt / grok / deepseek
-export VTOOL_ASK_MODEL="gemini:gemini-helium" # 委托 Gemini 处理长视频音画探路
+export VTOOL_PROFILE="claude"                 # or gpt / grok / deepseek
+export VTOOL_ASK_MODEL="gemini:gemini-helium"
 export GEMINI_API_KEY="your-gemini-key"
 ```
 
-### 模板 C：主力为 MiniMax（M4 / M3.1-Flash）或走 OpenAI 兼容视频接口
+### Template C: MiniMax or OpenAI-compatible video endpoint
 ```bash
 export VTOOL_PROFILE="minimax"                # ≤1288px, 3×2
 export VTOOL_ASK_MODEL="openai:MiniMax-M4"
 export VTOOL_ASK_BASE_URL="https://api.minimax.cn/v1"
 export VTOOL_ASK_API_KEY="your-minimax-key"
-export VTOOL_ASK_DIALECT="video_url"          # 可选: video_url | input_video | frames_fallback
+export VTOOL_ASK_DIALECT="video_url"          # video_url | input_video | frames_fallback
 ```
 
-### 模板 D：使用第三方中转网关（若网关静默丢弃视频块）
+### Template D: Third-party proxy gateways that drop video blocks
 ```bash
 export VTOOL_PROFILE="safe"
 export VTOOL_ASK_MODEL="openai:your-vlm-model"
 export VTOOL_ASK_BASE_URL="https://your-gateway/v1"
 export VTOOL_ASK_API_KEY="your-key"
-export VTOOL_ASK_DIALECT="frames_fallback"    # 自动将视频转为稀疏关键帧 image_url 发送
+export VTOOL_ASK_DIALECT="frames_fallback"    # Converts video to sparse image_url frames
 ```
 
-### 完整环境变量参考
+### Environment Variables Reference
 
-| 环境变量 | 说明 | 默认值 / 探测优先级 |
+| Variable | Description | Default / Priority |
 | --- | --- | --- |
-| `VTOOL_PROFILE` | 逐模型拼图预设：`gemini`/`claude`/`gpt`/`grok`/`deepseek`/`qwen`/`kimi`/`minimax`/`safe` | `safe`（≤1280px、`3×2`） |
-| `VTOOL_MAX_EDGE` | 单独覆盖预设的最大长边像素（如 `1600`；CLI `--profile` 优先于环境变量） | 继承 `VTOOL_PROFILE` |
-| `VTOOL_GRID` | 单独覆盖预设的分页网格（如 `3x2`、`4x3`；CLI `--grid`/`--profile` 优先于环境变量） | 继承 `VTOOL_PROFILE` |
-| `VTOOL_OCR_ENGINE` | `--ocr-roi` 引擎路由：`auto` / `vision`（macOS Apple Vision） / `rapid`（RapidOCR） | `auto` |
-| `VTOOL_CACHE_DIR` | `manifest.json` 与出图缓存根目录 | 当前工作区 `.cache/video-analyse/`（工作区外回退 `~/.cache/video-analyse/`） |
-| `VTOOL_INLINE_BUDGET_BYTES` | `inspect` stdout 单行 JSON 字节上限（防 Harness 截断；推荐 `agy` `8192`、`grok` `18432`、`claude` `24576`、`opencode` `32768`） | `8192` |
-| `VTOOL_ASK_MODEL` | `--ask` 后端模型（`gemini:<name>` 或 `openai:<name>`） | `--model` > `VTOOL_ASK_MODEL` > `GEMINI_API_KEY` > `OPENAI_API_KEY` |
-| `VTOOL_ASK_BASE_URL` | `openai-compat` 自定义 Base URL | 回退 `OPENAI_BASE_URL` |
-| `VTOOL_ASK_API_KEY` | `--ask` 专用 Key | 回退 `GEMINI_API_KEY` / `OPENAI_API_KEY` |
-| `VTOOL_ASK_DIALECT` | OpenAI 兼容层视频块方言：`video_url` / `input_video` / `frames_fallback` | `video_url` |
+| `VTOOL_PROFILE` | Per-model sheet preset: `gemini`/`claude`/`gpt`/`grok`/`deepseek`/`qwen`/`kimi`/`minimax`/`safe` | `safe` (≤1280px, `3×2`) |
+| `VTOOL_MAX_EDGE` | Override max long-edge pixels (CLI `--profile` takes precedence) | Inherited from `VTOOL_PROFILE` |
+| `VTOOL_GRID` | Override contact-sheet grid (e.g. `3x2`, `4x3`; CLI `--grid`/`--profile` take precedence) | Inherited from `VTOOL_PROFILE` |
+| `VTOOL_OCR_ENGINE` | `--ocr-roi` backend: `auto` / `vision` (macOS Apple Vision) / `rapid` (RapidOCR) | `auto` |
+| `VTOOL_CACHE_DIR` | Root cache directory for `manifest.json` and rendered images | `<workspace>/.cache/video-analyse/` (fallback `~/.cache/video-analyse/`) |
+| `VTOOL_INLINE_BUDGET_BYTES` | Max bytes for single-line `inspect` stdout JSON (recommended: `agy` `8192`, `grok` `18432`, `claude` `24576`, `opencode` `32768`) | `8192` |
+| `VTOOL_ASK_MODEL` | `--ask` backend (`gemini:<name>` or `openai:<name>`) | `--model` > `VTOOL_ASK_MODEL` > `GEMINI_API_KEY` > `OPENAI_API_KEY` |
+| `VTOOL_ASK_BASE_URL` | Custom OpenAI-compatible Base URL | Fallback `OPENAI_BASE_URL` |
+| `VTOOL_ASK_API_KEY` | Dedicated key for `--ask` | Fallback `GEMINI_API_KEY` / `OPENAI_API_KEY` |
+| `VTOOL_ASK_DIALECT` | OpenAI-compatible video payload dialect: `video_url` / `input_video` / `frames_fallback` | `video_url` |
 
-## 使用方式
+## Usage
 
-Agent 会通过 `SKILL.md` 同级目录下的 `scripts/vtool` 自动定位仓库 `.venv/bin/vtool` 并补齐 `PATH`（手动在终端执行可使用 `<repo>/skills/video-analyse/scripts/vtool ...` 或已软链的 `vtool ...`）。
+Agents invoke `scripts/vtool` next to `SKILL.md` (which resolves symlinks and `.venv/bin/vtool` automatically). In a terminal, run `<repo>/skills/video-analyse/scripts/vtool ...` or `vtool ...` if symlinked to `~/.local/bin`.
 
-### 1. 短片（≤5s）或已知位置：直接 `inspect` 原生逐帧分析
-`--at` 统一支持**帧号（`f`）与时间（`s`/`ms`/`mm:ss`）**，逗号分段、冒号起止、无冒号单点，且可任意叠加 `--before`/`--after` 偏差（若时间区间无帧，自动吸附最近帧并告警）：
+### 1. Short clips (≤5s) or known timestamps: direct `inspect`
+`--at` supports **frame indices (`f`) and timestamps (`s`/`ms`/`mm:ss`)**—comma-separated segments, colon-separated ranges, single points without colon—freely combined with `--before`/`--after` offsets (empty time ranges snap to the nearest frame with a warning):
 
 ```bash
-# 短片全片原生逐帧 + 裁出下半身 ROI + 叠加 f=0 脚底基线虚线
+# Full native-FPS inspect of a short clip + lower-body ROI + f=0 baseline overlay
 vtool inspect clip.mp4 --roi 0.2,0.5,0.8,1.0 --baseline 0f
 
-# 多条短片一次并行批处理（stdout 输出 ≤8KB 摘要，完整逐帧表写入 inspect.json）
+# Parallel batch inspect across multiple clips (≤8KB stdout summary; full tables in inspect.json)
 vtool inspect clip1.mp4 clip2.mp4 --roi 0.05,0.45,0.95,1.0 --profile gemini --no-audio-peaks
 
-# 时间定位 + 帧偏差（音效在 14.5s，往前看 5 帧、往后看 15 帧）
+# Timestamp anchor + frame offsets (SFX at 14.5s, 5 frames before, 15 frames after)
 vtool inspect match.mp4 --at 14.5s --before 5f --after 15f --roi 0.25,0.2,0.75,0.95
 
-# 帧定位 + 时间偏差（引擎日志第 864 帧前后各看 0.25 秒）
+# Frame anchor + time offsets (0.25s before and after frame 864)
 vtool inspect match.mp4 --at 864f --before 0.25s --after 0.25s
 
-# 区间 + 帧外扩，或多段混合选择
+# Range + offsets, or multi-segment mixed selectors
 vtool inspect match.mp4 --at 14.2s:14.6s --before 3f --after 10f
 vtool inspect match.mp4 --at 0f:10f,14.5s,864f:868f
 
-# 锁定异常后，导出指定 3 帧的 1:1 源分辨率局部原图（看小字 HUD / Hitbox 线框）
+# Export 1:1 native-resolution crops for exact 3 frames (HUD text / hitbox verification)
 vtool inspect match.mp4 --at 864f,865f,866f --roi 0.25,0.2,0.75,0.95 --raw
 ```
 
-### 2. 长录像或未知位置：先 `digest` 提重点，再 `inspect` 精查
+### 2. Long recordings or unknown timestamps: `digest` first, then `inspect`
 ```bash
-# 纯本地确定性信号提取（零 API 费用）：元数据 + PTS 索引 + 顿帧 + 原版受击音效匹配
+# 100% local deterministic signal extraction (zero API cost): PTS index + hitstop + reference SFX matching
 vtool digest match.mp4 --ref-sfx hit_heavy.wav --hitstop --watch-roi 0.05,0.03,0.45,0.09
 
-# 无原生视频能力的主会话模型，可按需通过 --ask 调外部视频模型宏观定位
-vtool digest ref.mp4 --ask "标出所有连招起手、命中顿帧与 UI 动效区间"
+# Optional coarse triage via external video model for image-only primary agents
+vtool digest ref.mp4 --ask "List all combo startups, hitstop windows, and UI animation ranges"
 ```
 
-## 文档索引
-- 完整产品与接口契约：[docs/DESIGN.md](./docs/DESIGN.md)
-- 底层算法、排雷兜底与施工细节：[docs/IMPLEMENTATION.md](./docs/IMPLEMENTATION.md)
+## Documentation
+- Architecture & CLI contract: [docs/DESIGN.md](./docs/DESIGN.md)
+- Implementation details & acceptance criteria: [docs/IMPLEMENTATION.md](./docs/IMPLEMENTATION.md)
